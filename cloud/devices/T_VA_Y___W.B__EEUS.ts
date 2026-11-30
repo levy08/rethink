@@ -128,6 +128,19 @@ const PROGRAM_DEFAULTS: Record<number, ProgramDefaults> = {
     0xdf: { base: 0x2b, soil: 3, temp: 3, spin: 6, extra_rinse: 0, steam: 0 }, // Perm. Press: MIX
 }
 
+// Each dial course's defaults, from modelJson's Course table (its function defaults), which match
+// what the washer reported when the dial was turned to each. Choosing a course in HA stages these, as
+// the panel and app do, so an idle washer (soil, temperature and spin reading 0) is not sent zeros.
+type CourseDefaults = { soil: number; temp: number; spin: number }
+const COURSE_DEFAULTS: Record<number, CourseDefaults> = {
+    0x2e: { soil: 3, temp: 2, spin: 6 }, // Normal
+    0x1b: { soil: 3, temp: 8, spin: 6 }, // Bedding (DUVET)
+    0x23: { soil: 3, temp: 2, spin: 6 }, // Heavy Duty
+    0x16: { soil: 3, temp: 1, spin: 4 }, // Delicates
+    0x4b: { soil: 3, temp: 1, spin: 1 }, // Quick Wash (SPEED14), which turns TurboWash on itself
+    0x55: { soil: 3, temp: 5, spin: 12 }, // Tub Clean, Drain Only
+}
+
 // Set course offers the dial courses and the downloadable programmes in one list.
 const COURSE_OPTIONS = [...COURSES.options, ...DOWNLOADED_PROGRAMS.options]
 
@@ -601,8 +614,11 @@ export default class Device extends AABBDevice {
                 this.pending.set('course', COURSE_DOWNLOADED)
                 this.pending.set('program', program)
                 for (const [key, value] of Object.entries(PROGRAM_DEFAULTS[program])) this.pending.set(key, value)
-            } else if (course !== undefined) {
+            } else if (course !== undefined && COURSE_DEFAULTS[course]) {
+                // as the panel does: the course's own defaults replace any settings staged before
                 this.pending.set('course', course)
+                for (const [key, value] of Object.entries(COURSE_DEFAULTS[course])) this.pending.set(key, value)
+                this.pending.set('extra_rinse', 0)
                 // Steam has only been seen with downloaded programmes; don't carry it over to a dial course
                 this.pending.set('steam', 0)
             }
