@@ -278,11 +278,24 @@ describe(MODEL_ID, () => {
             thinq.emit('data', POWER_ON)
             thinq.resetRecorder()
             dev.setProperty('set_course', 'Dry Time')
-            dev.setProperty('set_energy_mode', 'Energy Saver')
             dev.setProperty('set_dry_time', '50')
             assert.equal(props().set_dry_time, 50)
             dev.setProperty('run_programme', '')
             assert.deepEqual(thinq.outbox.map(hex), [APP_START_DRY_TIME_50])
+        })
+
+        test('choosing a dial course stages its own defaults, so it never starts without heat', () => {
+            const { thinq, dev, props } = makeDevice()
+            thinq.emit('data', POWER_ON) // nothing selected: energy mode and dry level read 0
+            dev.setProperty('set_course', 'Dry Time')
+            assert.deepEqual(
+                [props().set_energy_mode, props().set_dry_level, props().set_dry_time],
+                ['Energy Saver', 'Not selected', 30],
+            )
+            dev.setProperty('set_course', 'Normal')
+            assert.deepEqual([props().set_energy_mode, props().set_dry_level], ['Energy Saver', 'Normal'])
+            dev.setProperty('set_course', 'Bedding')
+            assert.deepEqual([props().set_energy_mode, props().set_dry_level], ['Normal', 'Not selected'])
         })
 
         test('the set dry time follows the dryer while Dry Time is selected', () => {

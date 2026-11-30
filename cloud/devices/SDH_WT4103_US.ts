@@ -157,6 +157,21 @@ const PROGRAM_DEFAULTS: Record<number, ProgramDefaults> = {
     0x70: { base: 0x07, dry_level: 3, energy_mode: 2, wrinkle_care: 0 }, // Economic Dry: NORMAL
 }
 
+// Each dial course's defaults, from modelJson's Course table (its function defaults), which match
+// what the panel showed when the dial was turned to each. Choosing a course in HA stages these, as
+// the panel and app do. They matter: with energy mode 0 the dryer runs without heat (Dry Time started
+// that way ran in COOLING, 2026-11-30).
+type CourseDefaults = { dry_level: number; energy_mode: number }
+const COURSE_DEFAULTS: Record<number, CourseDefaults> = {
+    0x07: { dry_level: 3, energy_mode: 2 }, // Normal
+    0x04: { dry_level: 0, energy_mode: 3 }, // Bedding
+    0x0a: { dry_level: 3, energy_mode: 3 }, // Delicates
+    0x09: { dry_level: 0, energy_mode: 3 }, // Small Load
+    0x11: { dry_level: 0, energy_mode: 2 }, // Heavy Duty
+    0x12: { dry_level: 0, energy_mode: 3 }, // Condenser Care
+    0x15: { dry_level: 0, energy_mode: 2 }, // Dry Time, 30 minutes
+}
+
 // Set course offers the dial courses and the downloadable programmes in one list.
 const COURSE_OPTIONS = [...COURSES.options, ...DOWNLOADED_PROGRAMS.options]
 
@@ -573,8 +588,12 @@ export default class Device extends AABBDevice {
                 this.pending.set('course', COURSE_DOWNLOADED)
                 this.pending.set('program', program)
                 for (const [key, value] of Object.entries(PROGRAM_DEFAULTS[program])) this.pending.set(key, value)
-            } else if (course !== undefined) {
+            } else if (course !== undefined && COURSE_DEFAULTS[course]) {
+                // as the panel does: the course's own defaults replace any settings staged before
                 this.pending.set('course', course)
+                for (const [key, value] of Object.entries(COURSE_DEFAULTS[course])) this.pending.set(key, value)
+                this.pending.set('wrinkle_care', 0)
+                if (course === COURSE_DRY_TIME) this.pending.set('dry_time', DRY_TIME_MIN)
             }
             this.publishSettings()
             return
