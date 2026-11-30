@@ -339,6 +339,17 @@ export default class Device extends AABBDevice {
                         name: 'TurboWash',
                         icon: 'mdi:rocket-launch',
                     },
+                    energy: {
+                        platform: 'sensor',
+                        device_class: 'energy',
+                        // resets to 0 when a cycle starts, which total_increasing treats as a new cycle
+                        state_class: 'total_increasing',
+                        unique_id: '$deviceid-energy',
+                        state_topic: '$this/energy',
+                        name: 'Energy',
+                        unit_of_measurement: 'Wh',
+                        icon: 'mdi:lightning-bolt',
+                    },
                     remaining_time: {
                         platform: 'sensor',
                         unique_id: '$deviceid-remaining_time',
@@ -509,6 +520,9 @@ export default class Device extends AABBDevice {
         this.publishProperty('extra_rinse', options & 0x40 ? 'ON' : 'OFF')
         this.publishProperty('steam', steam ? 'ON' : 'OFF')
         this.publishProperty('turbowash', s[34] & 0x20 ? 'ON' : 'OFF')
+        // The cycle's energy (the cloud's courseSpendPower) in Wh: a Quick Wash ended at 0x0016, and the
+        // LG app reported 22 Wh for it (2026-11-30).
+        this.publishProperty('energy', s.readUInt16BE(17))
         this.publishProperty('remaining_time', remaining)
         this.publishProperty('initial_time', initial)
         // Never seen non-zero from the washer; the cloud decoded 0x0809 here as reserveTimeMinute 2057.
