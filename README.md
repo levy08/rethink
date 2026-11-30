@@ -93,10 +93,10 @@ the second one is the model it is sold as.
 
 #### WashTowers (combined washer+dryer)
 
-| ThinQ model       | Appliance                     | Support                |
-| ----------------- | ----------------------------- | ---------------------- |
-| WTL_FXU_BDV_NA_01 | WKEX200HBA, WashTower         | 👍 mostly working      |
-| SDH_WT4103_US     | WKHC152HWA, WashTower (dryer) | 🫤 preliminary support |
+| ThinQ model       | Appliance                    | Support                |
+| ----------------- | ---------------------------- | ---------------------- |
+| WTL_FXU_BDV_NA_01 | WKEX200HBA, WashTower        | 👍 mostly working      |
+| SDH_WT4103_US     | WKHC152HWA, WashTower: dryer | 🫤 preliminary support |
 
 #### Dishwashers
 
