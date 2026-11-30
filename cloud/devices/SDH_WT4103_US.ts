@@ -99,6 +99,12 @@ const COURSES = Enum.of({
 // Byte 5 reads 0xff while a downloaded programme is selected; byte 31 then holds the programme and
 // byte 20 the course it is built on. For the dial courses byte 20 repeats byte 5 and byte 31 is 0.
 const COURSE_DOWNLOADED = 0xff
+const COURSE_DRY_TIME = 0x15
+
+// Dry Time's minutes: modelJson's moreLessTime range, in the panel's More/Less Time steps
+const DRY_TIME_MIN = 30
+const DRY_TIME_MAX = 180
+const DRY_TIME_STEP = 5
 
 // Byte 31's codes for the programmes the app offers ("Send to Dryer", all 20 captured 2026-11-30),
 // named as in the language pack. modelJson also lists Perm. Press, which the app does not offer.
@@ -183,6 +189,9 @@ const FIELD_COURSE = 0x0a
 const FIELD_DRY_LEVEL = 0x1e
 const FIELD_ENERGY_MODE = 0x1f
 const FIELD_WRINKLE_CARE = 0x0f
+// Two-byte: Dry Time's minutes. The app sent 0x0032 for 50 minutes (2026-11-30), and 0 for every
+// other course.
+const FIELD_DRY_TIME = 0x70
 // Only sent for a downloaded programme, in the app's order: 16 = the programme (byte 31's code),
 // 0b = 0x80 (meaning unknown; the washer's app sends 0x81), course 0a = 0xff, 0c = its base course.
 const FIELD_DOWNLOADED_PROGRAM = 0x16
@@ -201,13 +210,25 @@ const OPTION_FIELDS = [0x34, 0x3f, FIELD_WRINKLE_CARE]
 const STATUS_REQUEST = 'F0ED1121010000001800'
 const STATUS_REQUEST_DELAY_MS = 10_000
 
+function twoBytes(field: number, value: number) {
+    return [[field, value >> 8, value & 0xff]]
+}
+
 export default class Device extends AABBDevice {
     // Starting a programme is one compound command, so the settings chosen in HA are held here until
     // Run programme is pressed, each defaulting to what the dryer last reported (as on the washer).
     private pending = new Map<string, number>()
     // program and base are the downloaded programme the dryer holds (bytes 31 and 20), while course
     // reads 0xff
-    private reported = { course: 0, program: 0, base: 0, dry_level: 0, energy_mode: 0, wrinkle_care: 0 }
+    private reported = {
+        course: 0,
+        program: 0,
+        base: 0,
+        dry_level: 0,
+        energy_mode: 0,
+        wrinkle_care: 0,
+        dry_time: DRY_TIME_MIN,
+    }
     private haveStatus = false
     statusRequestDelayMs = STATUS_REQUEST_DELAY_MS // overridable for tests
     private statusRequestTimer: ReturnType<typeof setTimeout> | undefined
@@ -367,6 +388,19 @@ export default class Device extends AABBDevice {
                         icon: 'mdi:leaf',
                         options: ENERGY_MODES.options,
                     },
+                    set_dry_time: {
+                        platform: 'number',
+                        unique_id: '$deviceid-set_dry_time',
+                        state_topic: '$this/set_dry_time',
+                        command_topic: '$this/set_dry_time/set',
+                        name: 'Set dry time',
+                        icon: 'mdi:timer-outline',
+                        device_class: 'duration',
+                        unit_of_measurement: 'min',
+                        min: DRY_TIME_MIN,
+                        max: DRY_TIME_MAX,
+                        step: DRY_TIME_STEP,
+                    },
                     set_wrinkle_care: {
                         platform: 'switch',
                         unique_id: '$deviceid-set_wrinkle_care',
@@ -451,6 +485,8 @@ export default class Device extends AABBDevice {
             dry_level: s[DRY_LEVEL_OFFSET],
             energy_mode: s[ENERGY_MODE_OFFSET],
             wrinkle_care: options & OPTION_WRINKLE_CARE ? 1 : 0,
+            // while Dry Time is selected its set time is the initial time; otherwise keep the last one
+            dry_time: course === COURSE_DRY_TIME ? s.readUInt16BE(INITIAL_TIME_OFFSET) : this.reported.dry_time,
         }
         this.publishSettings()
     }
@@ -468,6 +504,7 @@ export default class Device extends AABBDevice {
         this.publishProperty('set_dry_level', DRY_LEVELS.map(this.setting('dry_level')))
         this.publishProperty('set_energy_mode', ENERGY_MODES.map(this.setting('energy_mode')))
         this.publishProperty('set_wrinkle_care', this.setting('wrinkle_care') ? 'ON' : 'OFF')
+        this.publishProperty('set_dry_time', this.setting('dry_time'))
     }
 
     private command(fields: number[][]) {
@@ -476,7 +513,8 @@ export default class Device extends AABBDevice {
 
     /**
      * The field list the LG app sends for Start, in its order. Reproduces, byte for byte, the app
-     * starting Normal with dry level and energy mode changed (captured 2026-11-30). For a downloaded
+     * starting Normal with dry level and energy mode changed, and Dry Time at 50 minutes (captured
+     * 2026-11-30). For a downloaded
      * programme the app's "Send to Dryer" field order is used, followed by Start. The dryer only
      * accepts it with Remote Start enabled on the panel.
      */
@@ -496,10 +534,8 @@ export default class Device extends AABBDevice {
             [FIELD_ENERGY_MODE, this.setting('energy_mode')],
             [FIELD_DRY_LEVEL, this.setting('dry_level')],
             ...OPTION_FIELDS.map((id) => [id, id === FIELD_WRINKLE_CARE ? this.setting('wrinkle_care') : 0]),
-            // Two two-byte values, 0 in every capture: 70 is possibly Dry Time's more/less minutes, 7f
-            // probably the delay in minutes, as on the washer.
-            [0x70, 0, 0],
-            [0x7f, 0, 0],
+            ...twoBytes(FIELD_DRY_TIME, course === COURSE_DRY_TIME ? this.setting('dry_time') : 0),
+            [0x7f, 0, 0], // two-byte value, 0 in every capture; probably the delay in minutes
             [FIELD_OPERATION, OPERATION_START],
         ])
     }
@@ -551,6 +587,13 @@ export default class Device extends AABBDevice {
         if (prop in table) {
             const code = table[prop].unmap(mqttValue)
             if (code !== undefined) this.pending.set(prop.slice(4), code)
+            this.publishSettings()
+            return
+        }
+
+        if (prop === 'set_dry_time') {
+            const minutes = Math.round(Number(mqttValue) / DRY_TIME_STEP) * DRY_TIME_STEP
+            if (minutes >= DRY_TIME_MIN && minutes <= DRY_TIME_MAX) this.pending.set('dry_time', minutes)
             this.publishSettings()
             return
         }

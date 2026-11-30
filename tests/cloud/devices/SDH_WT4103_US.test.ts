@@ -71,6 +71,8 @@ const APP_POWER_OFF = 'AA0DF0E5000201FF010200C4BB'
 const APP_PAUSE = 'AA0DF0E5000201FF010302C1BB'
 // Start of Normal with dry level Very and Dry Mode Normal chosen in the app
 const APP_START_NORMAL_VERY = 'AA1FF0E5000201FF090A071F031E0534003F000F007000007F0000030121BB'
+// Start of Dry Time with 50 minutes punched in, from the app
+const APP_START_DRY_TIME_50 = 'AA1FF0E5000201FF090A151F021E0034003F000F007000327F00000301FBBB'
 // "Send to Dryer" for each programme with its defaults; these load it without starting it
 const APP_SEND: Record<string, string> = {
     Towels: 'AA23F0E5000201FF0B16870B800AFF0C021F021E0034003F000F007000007F0000CBBB',
@@ -269,6 +271,37 @@ describe(MODEL_ID, () => {
             dev.setProperty('set_energy_mode', 'Normal')
             dev.setProperty('run_programme', '')
             assert.deepEqual(thinq.outbox.map(hex), [APP_START_NORMAL_VERY])
+        })
+
+        test('Dry Time with a set time reproduces the app starting it at 50 minutes', () => {
+            const { thinq, dev, props } = makeDevice()
+            thinq.emit('data', POWER_ON)
+            thinq.resetRecorder()
+            dev.setProperty('set_course', 'Dry Time')
+            dev.setProperty('set_energy_mode', 'Energy Saver')
+            dev.setProperty('set_dry_time', '50')
+            assert.equal(props().set_dry_time, 50)
+            dev.setProperty('run_programme', '')
+            assert.deepEqual(thinq.outbox.map(hex), [APP_START_DRY_TIME_50])
+        })
+
+        test('the set dry time follows the dryer while Dry Time is selected', () => {
+            const { thinq, dev, props } = makeDevice()
+            thinq.emit('data', DRYING) // Dry Time at 35 minutes
+            assert.equal(props().set_dry_time, 35)
+            dev.setProperty('set_dry_time', '62') // rounded to the 5-minute steps
+            assert.equal(props().set_dry_time, 60)
+            dev.setProperty('set_dry_time', '500') // out of range, ignored
+            assert.equal(props().set_dry_time, 60)
+        })
+
+        test('Dry Time minutes are only sent for Dry Time', () => {
+            const { thinq, dev } = makeDevice()
+            thinq.emit('data', NORMAL_SELECTED)
+            thinq.resetRecorder()
+            dev.setProperty('set_dry_time', '90')
+            dev.setProperty('run_programme', '')
+            assert.equal(commandFields(hex(thinq.outbox[0])).get(0x70), '0000')
         })
 
         test('Wrinkle Care is sent in field 0f', () => {
