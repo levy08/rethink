@@ -441,6 +441,15 @@ describe(MODEL_ID, () => {
             assert.equal(commandFields(hex(thinq.outbox[0])).get(0x1f), '08')
         })
 
+        test('choosing a dial course stages its own defaults, so an idle washer is not sent zeros', () => {
+            const { thinq, dev, props } = makeDevice()
+            thinq.emit('data', POWER_ON) // nothing selected: soil, temperature and spin read 0
+            dev.setProperty('set_course', 'Bedding')
+            assert.deepEqual([props().set_soil, props().set_temp, props().set_spin], ['Normal', 'Cold', 'Medium High'])
+            dev.setProperty('set_course', 'Tub Clean')
+            assert.deepEqual([props().set_temp, props().set_spin], ['Hot', 'No Spin'])
+        })
+
         test('choosing a dial course in HA overrides a loaded downloaded program', () => {
             const { thinq, dev } = makeDevice()
             thinq.emit('data', SWEAT_STAIN_LOADED)
