@@ -97,7 +97,7 @@ the second one is the model it is sold as.
 | ----------------------- | ----------------------------- | ---------------------- |
 | WTL_FXU_BDV_NA_01       | WKEX200HBA, WashTower         | 👍 mostly working      |
 | T_VA_Y\_\_\_W.B\_\_EEUS | WKHC152HWA, WashTower: washer | 🫤 preliminary support |
-| SDH_WT4103_US           | 〃 dryer                      | 🫤 preliminary support |
+| SDH_WT4103_US           | WKHC152HWA, WashTower: dryer  | 🫤 preliminary support |
 
 #### Dishwashers
 
