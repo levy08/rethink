@@ -23,8 +23,10 @@ const REMAINING_TIME_OFFSET = 9 // 16-bit
 const INITIAL_TIME_OFFSET = 11 // 16-bit
 const STATE_OFFSET = 13
 const ERROR_OFFSET = 15
-// 14 is the state the record supersedes (the cloud's preState); 17..18 the cycle's energy counter
-// (courseSpendPower, unit unknown); 27 & 0x80 Wi-Fi connected.
+// 14 is the state the record supersedes (the cloud's preState); 27 & 0x80 Wi-Fi connected.
+// The cycle's energy (the cloud's courseSpendPower) in Wh: a 30-minute Dry Time ended at 0x00f5, and
+// the LG app reported 245 Wh for it (2026-11-30). It resets when a cycle starts.
+const ENERGY_OFFSET = 17 // 16-bit
 const BASE_COURSE_OFFSET = 20
 const OPTIONS_OFFSET = 24
 const FLAGS_OFFSET = 26
@@ -346,6 +348,17 @@ export default class Device extends AABBDevice {
                         name: 'Wrinkle care',
                         icon: 'mdi:tshirt-crew-outline',
                     },
+                    energy: {
+                        platform: 'sensor',
+                        device_class: 'energy',
+                        // resets to 0 when a cycle starts, which total_increasing treats as a new cycle
+                        state_class: 'total_increasing',
+                        unique_id: '$deviceid-energy',
+                        state_topic: '$this/energy',
+                        name: 'Energy',
+                        unit_of_measurement: 'Wh',
+                        icon: 'mdi:lightning-bolt',
+                    },
                     remaining_time: {
                         platform: 'sensor',
                         unique_id: '$deviceid-remaining_time',
@@ -485,6 +498,7 @@ export default class Device extends AABBDevice {
         this.publishProperty('energy_mode', ENERGY_MODES.map(s[ENERGY_MODE_OFFSET]))
         this.publishProperty('wrinkle_care', options & OPTION_WRINKLE_CARE ? 'ON' : 'OFF')
         // The highest seen is 210 (Power Dry); read as 16-bit like the washer's, whose times are too.
+        this.publishProperty('energy', s.readUInt16BE(ENERGY_OFFSET))
         this.publishProperty('remaining_time', s.readUInt16BE(REMAINING_TIME_OFFSET))
         this.publishProperty('initial_time', s.readUInt16BE(INITIAL_TIME_OFFSET))
         this.publishProperty('remote_start', flags & FLAG_REMOTE_START ? 'ON' : 'OFF')

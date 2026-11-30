@@ -65,6 +65,11 @@ const STATUS_REPLY = buf(
     'AAFF340A003C008794000100EB002A0003020000FF000000006400000100000000000407000080000004800700007005000000000000000000CBB3BB',
 )
 
+// The end of a 30-minute Dry Time (2026-11-30): END, energy 0x00f5, which the LG app reported as 245 Wh
+const DRY_TIME_END = buf(
+    'AAFF340A0066009068000100EC00540000020002150000000001001E0408000700F50415000080200000800700006905000000000000000000000000000200000000000000000004000000F5040000008000000080070000690500000000000000000013F7BB',
+)
+
 // Commands the LG app sent through the bridge.
 const APP_POWER_ON = 'AA0DF0E5000201FF010201C7BB'
 const APP_POWER_OFF = 'AA0DF0E5000201FF010200C4BB'
@@ -199,6 +204,13 @@ describe(MODEL_ID, () => {
 
         thinq.emit('data', NORMAL_SELECTED)
         assert.equal(props().downloaded_program, 'None')
+    })
+
+    test("a cycle's energy is reported in Wh, as the LG app shows it", () => {
+        const { thinq, props } = makeDevice()
+        thinq.emit('data', DRY_TIME_END)
+        assert.equal(props().status, 'End')
+        assert.equal(props().energy, 245)
     })
 
     test('the error byte is decoded', () => {
