@@ -104,6 +104,11 @@ const STATUS_REPLY = buf(
     'AAFF330A004400BD5F000100EB003200000000000000000000000000000000000000000001008100000000160400000000000000410028300000000005000400006B97BB',
 )
 
+// The end of a Quick Wash (2026-11-30): END, energy 0x0016, which the LG app reported as 22 Wh
+const QUICK_WASH_END = buf(
+    'AAFF330A007600CBEC000100EC006400000000004B000000000000000000000E0016004B100E81000001001704000000000000004101083000000000050004000000000000004B000000000000000000000E0016004B100E8100000100170400000000000000410008300000000005000400002BD0BB',
+)
+
 // Commands the LG app sent through the bridge.
 const APP_POWER_ON = 'AA0DF0E5000201FF010201C7BB'
 const APP_POWER_OFF = 'AA0DF0E5000201FF010200C4BB'
@@ -298,6 +303,13 @@ describe(MODEL_ID, () => {
         assert.equal(props().set_course, 'Allergy Care')
         assert.equal(props().steam, 'ON')
         assert.deepEqual([props().temp, props().spin, props().status], ['Hot', 'High', 'Washing'])
+    })
+
+    test("a cycle's energy is reported in Wh, as the LG app shows it", () => {
+        const { thinq, props } = makeDevice()
+        thinq.emit('data', QUICK_WASH_END)
+        assert.equal(props().status, 'End')
+        assert.equal(props().energy, 22)
     })
 
     test('the error byte is decoded', () => {
