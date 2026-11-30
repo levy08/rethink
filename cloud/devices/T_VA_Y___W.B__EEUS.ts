@@ -426,10 +426,11 @@ export default class Device extends AABBDevice {
     // itself restarts nothing arrives until the washer next changes state. So shortly after start, if
     // no record has come in yet, ask for one. The delay keeps the request clear of a busy boot.
     //
-    // The LG cloud was never seen sending a status request to this washer; these bytes are the generic
-    // AABB request several other handlers use (D30, RC90U2_WW, F3L7CYK5W_US_WIFI). Tested 2026-11-30:
-    // the washer answered within 250 ms with a single-record (eb) envelope, which the LG cloud acked
-    // and decoded the same way this handler does.
+    // The LG cloud sends TLVE5BB's longer request (F0ED112101000000180411120000) when the washer
+    // reconnects through the bridge; these bytes are the shorter generic AABB request several other
+    // handlers use (D30, RC90U2_WW, F3L7CYK5W_US_WIFI). Tested 2026-11-30: the washer answered within
+    // 250 ms with a single-record (eb) envelope, which the LG cloud acked and decoded the same way this
+    // handler does.
     start() {
         this.statusRequestTimer = setTimeout(() => {
             this.statusRequestTimer = undefined
