@@ -382,9 +382,10 @@ export default class Device extends AABBDevice {
 
     // The dryer pushes a status record on power-up and on every change, unprompted, but after rethink
     // itself restarts nothing arrives until the dryer next changes state. So shortly after start, if
-    // no record has come in yet, ask for one; the delay keeps the request clear of a busy boot. The
-    // same generic AABB request the washer answers; tested 2026-11-30, the dryer answered within
-    // 250 ms with a single-record (eb) envelope, which the LG cloud acked.
+    // no record has come in yet, ask for one; the delay keeps the request clear of a busy boot. The LG
+    // cloud sends TLVE5BB's longer request (F0ED112101000000180411120000) when the dryer reconnects
+    // through the bridge; this is the shorter generic one the washer answers too. Tested 2026-11-30:
+    // the dryer answered within 250 ms with a single-record (eb) envelope, which the LG cloud acked.
     start() {
         this.statusRequestTimer = setTimeout(() => {
             this.statusRequestTimer = undefined
