@@ -65,8 +65,13 @@ const STATUS_REPLY = buf(
     'AAFF340A003C008794000100EB002A0003020000FF000000006400000100000000000407000080000004800700007005000000000000000000CBB3BB',
 )
 
-// The end of a 30-minute Dry Time (2026-11-30): END, energy 0x00f5, which the LG app reported as 245 Wh
+// The end of a 30-minute Dry Time (2026-11-30): END after Cooling, energy 0x00f5, which the LG app
+// reported as 245 Wh
 const DRY_TIME_END = buf(
+    'AAFF340A006600905F000100EC00540000020002150000000001001E0408000700F504150000802000018007000069050000000000000000000000020002150000000001001E0408000700F5041500008020000080070000690500000000000000000093D0BB',
+)
+// ...and the dryer powering itself off half a minute later, the energy still at 0x00f5
+const DRY_TIME_AUTO_OFF = buf(
     'AAFF340A0066009068000100EC00540000020002150000000001001E0408000700F50415000080200000800700006905000000000000000000000000000200000000000000000004000000F5040000008000000080070000690500000000000000000013F7BB',
 )
 
@@ -211,6 +216,9 @@ describe(MODEL_ID, () => {
         thinq.emit('data', DRY_TIME_END)
         assert.equal(props().status, 'End')
         assert.equal(props().energy, 245)
+        thinq.emit('data', DRY_TIME_AUTO_OFF)
+        assert.equal(props().status, 'Off')
+        assert.equal(props().energy, 245, 'kept after the dryer powers off')
     })
 
     test('the error byte is decoded', () => {
