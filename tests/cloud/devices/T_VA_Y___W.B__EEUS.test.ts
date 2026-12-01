@@ -236,10 +236,10 @@ describe(MODEL_ID, () => {
         thinq.emit('data', DETECTING)
         assert.equal(props().status, 'Detecting Load Level')
         assert.equal(props().remote_start, 'ON')
-        assert.equal(props().door_lock, 'OFF')
+        assert.equal(props().door_lock, 'ON', "unlocked: HA's lock class reads ON as unlocked")
 
         thinq.emit('data', DOOR_LOCKED)
-        assert.equal(props().door_lock, 'ON')
+        assert.equal(props().door_lock, 'OFF', 'locked')
 
         thinq.emit('data', RUNNING)
         assert.equal(props().status, 'Washing')
@@ -273,10 +273,10 @@ describe(MODEL_ID, () => {
         assert.equal(props().status, 'Off')
         assert.equal(props().spin, 'Not selected')
         assert.equal(props().remote_start, 'OFF')
-        assert.equal(props().door_lock, 'ON', 'the door unlocks in the next record, not this one')
+        assert.equal(props().door_lock, 'OFF', 'still locked: the door unlocks in the next record, not this one')
 
         thinq.emit('data', POWER_OFF_UNLOCKED)
-        assert.equal(props().door_lock, 'OFF')
+        assert.equal(props().door_lock, 'ON', 'unlocked')
     })
 
     test('a downloaded program is reported by name, not as an unknown course', () => {
@@ -318,6 +318,44 @@ describe(MODEL_ID, () => {
         thinq.emit('data', QUICK_WASH_END)
         assert.equal(props().status, 'End')
         assert.equal(props().energy, 22)
+    })
+
+    describe('notifications', () => {
+        // Captured 2026-11-30: as a Quick Wash ended, and 19 min 58 s later, with the door still shut,
+        // when the LG app alerted "laundry not removed"
+        const CYCLE_COMPLETE = buf('AA0933720000000DBB')
+        const LAUNDRY_NOT_REMOVED = buf('AA093372019000BCBB')
+        // with Remote Start turned off
+        const REMOTE_START_OFF = buf('AA09337200C80075BB')
+
+        test('the end of a cycle is an event', () => {
+            const { thinq, props } = makeDevice()
+            thinq.emit('data', CYCLE_COMPLETE)
+            assert.deepEqual(JSON.parse(props().notification as string), { event_type: 'cycle_complete' })
+        })
+
+        test('laundry left in the washer is an event', () => {
+            const { thinq, props } = makeDevice()
+            thinq.emit('data', LAUNDRY_NOT_REMOVED)
+            assert.deepEqual(JSON.parse(props().notification as string), { event_type: 'laundry_not_removed' })
+        })
+
+        test('opening and closing the door is reported, with the washer off', () => {
+            // Captured 2026-11-30, 25 minutes after a cycle ended: log records 10 0b 01 02 10 <00 | 01>
+            const DOOR_OPENED = buf('AAFF330A001800D7FB000101030006100B010210000DB9BB')
+            const DOOR_CLOSED = buf('AAFF330A001800D80A000101030006100B01021001173ABB')
+            const { thinq, props } = makeDevice()
+            thinq.emit('data', DOOR_OPENED)
+            assert.equal(props().door, 'ON')
+            thinq.emit('data', DOOR_CLOSED)
+            assert.equal(props().door, 'OFF')
+        })
+
+        test('Remote Start changes are not events', () => {
+            const { thinq, props } = makeDevice()
+            thinq.emit('data', REMOTE_START_OFF)
+            assert.equal(props().notification, undefined)
+        })
     })
 
     test('the error byte is decoded', () => {
