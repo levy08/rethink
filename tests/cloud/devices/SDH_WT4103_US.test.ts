@@ -134,13 +134,43 @@ function makeDevice() {
 }
 
 describe(MODEL_ID, () => {
+    describe('notifications and door', () => {
+        // Captured 2026-11-30: as a Normal cycle ended
+        const CYCLE_COMPLETE = buf('AA0934720000000CBB')
+        // with Remote Start turned off
+        const REMOTE_START_OFF = buf('AA09347200C80074BB')
+        // Captured 2026-11-30 with the dryer switched off: log records 10 0b 01 05 10 ... <01 | 00>
+        const DOOR_OPENED = buf('AAFF340A0025009D93000101030013100B0105100000008300000000000000040001FF1ABB')
+        const DOOR_CLOSED = buf('AAFF340A0025009D96000101030013100B0105100000008400000000000000050000CC11BB')
+
+        test('the end of a cycle is an event', () => {
+            const { thinq, props } = makeDevice()
+            thinq.emit('data', CYCLE_COMPLETE)
+            assert.deepEqual(JSON.parse(props().notification as string), { event_type: 'cycle_complete' })
+        })
+
+        test('Remote Start changes are not events', () => {
+            const { thinq, props } = makeDevice()
+            thinq.emit('data', REMOTE_START_OFF)
+            assert.equal(props().notification, undefined)
+        })
+
+        test('opening and closing the door is reported, with the dryer off', () => {
+            const { thinq, props } = makeDevice()
+            thinq.emit('data', DOOR_OPENED)
+            assert.equal(props().door, 'ON')
+            thinq.emit('data', DOOR_CLOSED)
+            assert.equal(props().door, 'OFF')
+        })
+    })
+
     test('power-on is reported as Standby with no course', () => {
         const { thinq, props } = makeDevice()
         thinq.emit('data', POWER_ON)
         assert.equal(props().power, 'ON')
         assert.equal(props().status, 'Standby')
         assert.equal(props().course, 'Not selected')
-        assert.equal(props().door_lock, 'OFF')
+        assert.equal(props().door_lock, 'ON', "unlocked: HA's lock class reads ON as unlocked")
     })
 
     test('a status envelope is acked by its sequence number', () => {
@@ -186,7 +216,7 @@ describe(MODEL_ID, () => {
         thinq.emit('data', PAUSED)
         assert.equal(props().status, 'Paused')
         assert.equal(props().remaining_time, 32)
-        assert.equal(props().door_lock, 'ON')
+        assert.equal(props().door_lock, 'OFF', 'locked')
 
         thinq.emit('data', POWER_OFF)
         assert.equal(props().power, 'OFF')
@@ -198,7 +228,7 @@ describe(MODEL_ID, () => {
         const { thinq, props } = makeDevice()
         thinq.emit('data', DETECTING)
         assert.equal(props().status, 'Detecting Load Level')
-        assert.equal(props().door_lock, 'ON')
+        assert.equal(props().door_lock, 'OFF', 'locked')
         assert.equal(props().initial_time, 100)
     })
 

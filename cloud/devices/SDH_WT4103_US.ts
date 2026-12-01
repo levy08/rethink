@@ -15,6 +15,29 @@ import { Enum } from '@/util/enum'
 const CLASS_BYTE = 0x34
 const RECORD_LEN = 42
 
+// The dryer raises the LG app's push notifications itself, as 34 72 <code16> 00 frames, like the
+// washer: 0000 as a cycle ended (2026-11-30). Its "laundry not removed" reminder is taken to be the
+// washer's 0190, as the model JSON gives both the same PUSH_WM_LAUNDRY_COLLECTION group (22103); it
+// has not been seen from the dryer yet. 00c9 and 00c8 come with Remote Start being turned on and off,
+// which the status record already reports, so they aren't events here.
+const FRAME_TYPE_EVENT = 0x72
+const NOTIFICATIONS = Enum.of({
+    cycle_complete: 0x0000,
+    laundry_not_removed: 0x0190,
+})
+const EVENT_REMOTE_START_OFF = 0x00c8
+const EVENT_REMOTE_START_ON = 0x00c9
+
+// Besides status records (inner type 00 EC/EB), the dryer's envelopes carry log records under inner
+// type 01 03. The 19-byte one starting 10 0b 01 05 10 comes whenever the door is opened or closed,
+// powered on or off, with the door in its last byte: 1 open, 0 closed (the reverse of the washer's).
+// Seen 2026-11-30 over four openings and closings, three with the dryer off and one on. Nothing
+// reports the door's position until it next moves.
+const LOG_RECORD_TYPE = 0x0103
+const LOG_DOOR = Buffer.from('100b010510', 'hex')
+const LOG_DOOR_LEN = 19
+const DOOR_OPEN = 1
+
 const DRY_LEVEL_OFFSET = 1
 const ENERGY_MODE_OFFSET = 2
 const TIME_DRY_PRESET_OFFSET = 4 // timeDry: TIMEDRY_30 = 2 while Dry Time is at its 30-minute default
@@ -409,6 +432,21 @@ export default class Device extends AABBDevice {
                         name: 'Door lock',
                         device_class: 'lock',
                     },
+                    door: {
+                        platform: 'binary_sensor',
+                        unique_id: '$deviceid-door',
+                        state_topic: '$this/door',
+                        name: 'Door',
+                        device_class: 'door',
+                    },
+                    notification: {
+                        platform: 'event',
+                        unique_id: '$deviceid-notification',
+                        state_topic: '$this/notification',
+                        name: 'Notification',
+                        icon: 'mdi:bell-ring-outline',
+                        event_types: NOTIFICATIONS.options,
+                    },
                     set_course: {
                         platform: 'select',
                         unique_id: '$deviceid-set_course',
@@ -497,7 +535,35 @@ export default class Device extends AABBDevice {
     }
 
     processAABB(buf: Buffer) {
+        if (buf[0] === CLASS_BYTE && buf[1] === FRAME_TYPE_EVENT && buf.length >= 4) {
+            this.processEvent(buf.readUInt16BE(2))
+            return
+        }
+        if (this.processLogRecord(buf)) return
         this.processEnvelopedStatus(buf, CLASS_BYTE, RECORD_LEN, this.processStatus)
+    }
+
+    // See LOG_RECORD_TYPE. The cloud acks these envelopes like status ones; that is done for all of
+    // them before processAABB is reached.
+    private processLogRecord(buf: Buffer) {
+        if (buf.length < 13 || buf[0] !== CLASS_BYTE || buf[1] !== 0x0a || buf.readUInt16BE(9) !== LOG_RECORD_TYPE)
+            return false
+        const record = buf.subarray(13, 13 + buf.readUInt16BE(11))
+        if (record.length === LOG_DOOR_LEN && record.subarray(0, LOG_DOOR.length).equals(LOG_DOOR))
+            this.publishProperty('door', record[LOG_DOOR_LEN - 1] === DOOR_OPEN ? 'ON' : 'OFF')
+        return true
+    }
+
+    private processEvent(code: number) {
+        const eventType = NOTIFICATIONS.map(code)
+        if (eventType === undefined) {
+            if (code !== EVENT_REMOTE_START_ON && code !== EVENT_REMOTE_START_OFF)
+                this.log('undecoded event', code.toString(16))
+            return
+        }
+        // Not retained, and not through the deduplicating publishProperty: each one is a new event, and
+        // HA would replay a retained one as if it had just happened.
+        this.HA.publishProperty(this.id, 'notification', JSON.stringify({ event_type: eventType }), { retain: false })
     }
 
     private processStatus(s: Buffer) {
@@ -536,7 +602,8 @@ export default class Device extends AABBDevice {
         this.publishProperty('initial_time', s.readUInt16BE(INITIAL_TIME_OFFSET))
         this.publishProperty('reserve_time', s.readUInt16BE(DELAY_OFFSET))
         this.publishProperty('remote_start', flags & FLAG_REMOTE_START ? 'ON' : 'OFF')
-        this.publishProperty('door_lock', flags & FLAG_DOOR_LOCK ? 'ON' : 'OFF')
+        // HA's lock class reads ON as unlocked
+        this.publishProperty('door_lock', flags & FLAG_DOOR_LOCK ? 'OFF' : 'ON')
         // not published: s[TIME_DRY_PRESET_OFFSET], options & OPTION_DRUM_LIGHT, and byte 16, which
         // follows the kind of programme (0 with a dry level, 2 timed, 1 refresh, 5 air dry) but which
         // the cloud never reports
