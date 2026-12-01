@@ -21,6 +21,8 @@ const TIME_DRY_PRESET_OFFSET = 4 // timeDry: TIMEDRY_30 = 2 while Dry Time is at
 const COURSE_OFFSET = 5
 const REMAINING_TIME_OFFSET = 9 // 16-bit
 const INITIAL_TIME_OFFSET = 11 // 16-bit
+// The Delay Start still to run, in minutes: 180 right after the app set a 3-hour delay (2026-11-30)
+const DELAY_OFFSET = 7 // 16-bit
 const STATE_OFFSET = 13
 const ERROR_OFFSET = 15
 // 14 is the state the record supersedes (the cloud's preState); 27 & 0x80 Wi-Fi connected.
@@ -227,6 +229,12 @@ const OPTION_FIELDS = [0x34, 0x3f, FIELD_WRINKLE_CARE]
 const STATUS_REQUEST = 'F0ED1121010000001800'
 const STATUS_REQUEST_DELAY_MS = 10_000
 
+// Delay Start, two bytes big-endian, in minutes, as on the washer: the app sent 00 B4 for a 3-hour
+// delay (2026-11-30), after which the dryer reported state Delay Set and 180 at bytes 7..8. The app
+// offers whole hours, 1 to 19 (modelJson's reserveTimeHour range); 0 starts at once.
+const FIELD_DELAY = 0x7f
+const DELAY_MAX_HOURS = 19
+
 function twoBytes(field: number, value: number) {
     return [[field, value >> 8, value & 0xff]]
 }
@@ -246,6 +254,9 @@ export default class Device extends AABBDevice {
         wrinkle_care: 0,
         dry_time: DRY_TIME_MIN,
     }
+    // Delay Start in hours, staged like the settings above but not reported back by the dryer
+    // (bytes 7..8 count the delay down instead), so it simply holds until Run programme sends it.
+    private delayHours = 0
     private haveStatus = false
     statusRequestDelayMs = STATUS_REQUEST_DELAY_MS // overridable for tests
     private statusRequestTimer: ReturnType<typeof setTimeout> | undefined
@@ -375,6 +386,15 @@ export default class Device extends AABBDevice {
                         unit_of_measurement: 'min',
                         name: 'Initial time',
                     },
+                    reserve_time: {
+                        platform: 'sensor',
+                        unique_id: '$deviceid-reserve_time',
+                        state_topic: '$this/reserve_time',
+                        device_class: 'duration',
+                        unit_of_measurement: 'min',
+                        name: 'Delay remaining',
+                        icon: 'mdi:timer-sand',
+                    },
                     remote_start: {
                         platform: 'binary_sensor',
                         unique_id: '$deviceid-remote_start',
@@ -436,6 +456,19 @@ export default class Device extends AABBDevice {
                         command_topic: '$this/set_wrinkle_care/set',
                         name: 'Set wrinkle care',
                         icon: 'mdi:tshirt-crew-outline',
+                    },
+                    set_delay: {
+                        platform: 'number',
+                        unique_id: '$deviceid-set_delay',
+                        state_topic: '$this/set_delay',
+                        command_topic: '$this/set_delay/set',
+                        name: 'Set delay start',
+                        icon: 'mdi:clock-start',
+                        device_class: 'duration',
+                        unit_of_measurement: 'h',
+                        min: 0,
+                        max: DELAY_MAX_HOURS,
+                        step: 1,
                     },
                 },
             }),
@@ -501,6 +534,7 @@ export default class Device extends AABBDevice {
         this.publishProperty('energy', s.readUInt16BE(ENERGY_OFFSET))
         this.publishProperty('remaining_time', s.readUInt16BE(REMAINING_TIME_OFFSET))
         this.publishProperty('initial_time', s.readUInt16BE(INITIAL_TIME_OFFSET))
+        this.publishProperty('reserve_time', s.readUInt16BE(DELAY_OFFSET))
         this.publishProperty('remote_start', flags & FLAG_REMOTE_START ? 'ON' : 'OFF')
         this.publishProperty('door_lock', flags & FLAG_DOOR_LOCK ? 'ON' : 'OFF')
         // not published: s[TIME_DRY_PRESET_OFFSET], options & OPTION_DRUM_LIGHT, and byte 16, which
@@ -534,6 +568,7 @@ export default class Device extends AABBDevice {
         this.publishProperty('set_energy_mode', ENERGY_MODES.map(this.setting('energy_mode')))
         this.publishProperty('set_wrinkle_care', this.setting('wrinkle_care') ? 'ON' : 'OFF')
         this.publishProperty('set_dry_time', this.setting('dry_time'))
+        this.publishProperty('set_delay', this.delayHours)
     }
 
     private command(fields: number[][]) {
@@ -543,7 +578,7 @@ export default class Device extends AABBDevice {
     /**
      * The field list the LG app sends for Start, in its order. Reproduces, byte for byte, the app
      * starting Normal with dry level and energy mode changed, and Dry Time at 50 minutes (captured
-     * 2026-11-30). For a downloaded
+     * 2026-11-30), and a 3-hour Delay Start (2026-11-30). For a downloaded
      * programme the app's "Send to Dryer" field order is used, followed by Start. The dryer only
      * accepts it with Remote Start enabled on the panel.
      */
@@ -564,7 +599,7 @@ export default class Device extends AABBDevice {
             [FIELD_DRY_LEVEL, this.setting('dry_level')],
             ...OPTION_FIELDS.map((id) => [id, id === FIELD_WRINKLE_CARE ? this.setting('wrinkle_care') : 0]),
             ...twoBytes(FIELD_DRY_TIME, course === COURSE_DRY_TIME ? this.setting('dry_time') : 0),
-            [0x7f, 0, 0], // two-byte value, 0 in every capture; probably the delay in minutes
+            ...twoBytes(FIELD_DELAY, this.delayHours * 60),
             [FIELD_OPERATION, OPERATION_START],
         ])
     }
@@ -589,8 +624,11 @@ export default class Device extends AABBDevice {
                 return
             }
             this.send(this.programmeCommand())
-            // The dryer is now the authority on what runs; let the entities follow it again.
+            // The dryer is now the authority on what runs; let the entities follow it again. A delay
+            // is for this start only, as in the app.
             this.pending.clear()
+            this.delayHours = 0
+            this.publishSettings()
             return
         }
 
@@ -627,6 +665,13 @@ export default class Device extends AABBDevice {
         if (prop === 'set_dry_time') {
             const minutes = Math.round(Number(mqttValue) / DRY_TIME_STEP) * DRY_TIME_STEP
             if (minutes >= DRY_TIME_MIN && minutes <= DRY_TIME_MAX) this.pending.set('dry_time', minutes)
+            this.publishSettings()
+            return
+        }
+
+        if (prop === 'set_delay') {
+            const hours = Math.round(Number(mqttValue))
+            if (hours >= 0 && hours <= DELAY_MAX_HOURS) this.delayHours = hours
             this.publishSettings()
             return
         }
