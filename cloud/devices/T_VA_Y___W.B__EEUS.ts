@@ -153,14 +153,16 @@ const PROGRAM_DEFAULTS: Record<number, ProgramDefaults> = {
 // Each dial course's defaults, from modelJson's Course table (its function defaults), which match
 // what the washer reported when the dial was turned to each. Choosing a course in HA stages these, as
 // the panel and app do, so an idle washer (soil, temperature and spin reading 0) is not sent zeros.
-type CourseDefaults = { soil: number; temp: number; spin: number }
+// TurboWash is on by default only for Quick Wash, which the washer reported with it on as soon as the
+// dial reached it (2026-11-29), and which the app started with it on (2026-11-30).
+type CourseDefaults = { soil: number; temp: number; spin: number; turbowash: number }
 const COURSE_DEFAULTS: Record<number, CourseDefaults> = {
-    0x2e: { soil: 3, temp: 2, spin: 6 }, // Normal
-    0x1b: { soil: 3, temp: 8, spin: 6 }, // Bedding (DUVET)
-    0x23: { soil: 3, temp: 2, spin: 6 }, // Heavy Duty
-    0x16: { soil: 3, temp: 1, spin: 4 }, // Delicates
-    0x4b: { soil: 3, temp: 1, spin: 1 }, // Quick Wash (SPEED14), which turns TurboWash on itself
-    0x55: { soil: 3, temp: 5, spin: 12 }, // Tub Clean, Drain Only
+    0x2e: { soil: 3, temp: 2, spin: 6, turbowash: 0 }, // Normal
+    0x1b: { soil: 3, temp: 8, spin: 6, turbowash: 0 }, // Bedding (DUVET)
+    0x23: { soil: 3, temp: 2, spin: 6, turbowash: 0 }, // Heavy Duty
+    0x16: { soil: 3, temp: 1, spin: 4, turbowash: 0 }, // Delicates
+    0x4b: { soil: 3, temp: 1, spin: 1, turbowash: 1 }, // Quick Wash (SPEED14)
+    0x55: { soil: 3, temp: 5, spin: 12, turbowash: 0 }, // Tub Clean, Drain Only
 }
 
 // Set course offers the dial courses and the downloadable programmes in one list.
@@ -228,7 +230,10 @@ const OPERATION_PAUSE = 0x02
 // app sends 1 for Allergy Care and Baby Wear, and the cloud reported STEAM_ON with them. The others
 // have only ever been sent as 0, so they are sent as 0 here too.
 const FIELD_STEAM = 0x3e
-const OPTION_FIELDS = [0x34, 0x42, 0x35, FIELD_STEAM, 0x3b, 0x3d, 0x43, 0x26, 0x0f, 0x52]
+// 35 is TurboWash: the app sent 1 starting Quick Wash with it on (2026-11-30), and the washer then
+// reported byte 34's 0x20 bit, as it does when the dial reaches Quick Wash
+const FIELD_TURBOWASH = 0x35
+const OPTION_FIELDS = [0x34, 0x42, FIELD_TURBOWASH, FIELD_STEAM, 0x3b, 0x3d, 0x43, 0x26, 0x0f, 0x52]
 
 // See start(): sent once, a little after rethink starts, if the washer has not reported by then.
 const STATUS_REQUEST = 'F0ED1121010000001800'
@@ -245,7 +250,17 @@ export default class Device extends AABBDevice {
     private pending = new Map<string, number>()
     // program and base are the downloaded programme the washer holds (bytes 42 and 20), while course
     // reads 0xff
-    private reported = { course: 0, program: 0, base: 0, soil: 0, temp: 0, spin: 0, extra_rinse: 0, steam: 0 }
+    private reported = {
+        course: 0,
+        program: 0,
+        base: 0,
+        soil: 0,
+        temp: 0,
+        spin: 0,
+        extra_rinse: 0,
+        steam: 0,
+        turbowash: 0,
+    }
     // Delay Start in hours, staged like the settings above but not reported back by the washer
     // (bytes 11..12 count the delay down instead), so it simply holds until Run programme sends it.
     private delayHours = 0
@@ -482,6 +497,14 @@ export default class Device extends AABBDevice {
                         icon: 'mdi:washing-machine',
                         options: SOIL_LEVELS.options,
                     },
+                    set_turbowash: {
+                        platform: 'switch',
+                        unique_id: '$deviceid-set_turbowash',
+                        state_topic: '$this/set_turbowash',
+                        command_topic: '$this/set_turbowash/set',
+                        name: 'Set TurboWash',
+                        icon: 'mdi:rocket-launch',
+                    },
                     set_extra_rinse: {
                         platform: 'switch',
                         unique_id: '$deviceid-set_extra_rinse',
@@ -585,6 +608,7 @@ export default class Device extends AABBDevice {
         const options = s[39]
         // 0x10 set with the cloud's STEAM_ON (Allergy Care, Baby Wear) and clear with STEAM_OFF
         const steam = s[35] & 0x10 ? 1 : 0
+        const turbowash = s[34] & 0x20 ? 1 : 0
 
         this.publishProperty('power', state ? 'ON' : 'OFF')
         this.publishProperty('status', STATUS.map(state))
@@ -609,7 +633,7 @@ export default class Device extends AABBDevice {
         this.publishProperty('soil', SOIL_LEVELS.map(soil))
         this.publishProperty('extra_rinse', options & 0x40 ? 'ON' : 'OFF')
         this.publishProperty('steam', steam ? 'ON' : 'OFF')
-        this.publishProperty('turbowash', s[34] & 0x20 ? 'ON' : 'OFF')
+        this.publishProperty('turbowash', turbowash ? 'ON' : 'OFF')
         // The cycle's energy (the cloud's courseSpendPower) in Wh: a Quick Wash ended at 0x0016, and the
         // LG app reported 22 Wh for it (2026-11-30).
         this.publishProperty('energy', s.readUInt16BE(17))
@@ -633,6 +657,7 @@ export default class Device extends AABBDevice {
             spin,
             extra_rinse: options & 0x40 ? 1 : 0,
             steam,
+            turbowash,
         }
         this.publishSettings()
     }
@@ -651,6 +676,7 @@ export default class Device extends AABBDevice {
         this.publishProperty('set_spin', SPINS.map(this.setting('spin')))
         this.publishProperty('set_soil', SOIL_LEVELS.map(this.setting('soil')))
         this.publishProperty('set_extra_rinse', this.setting('extra_rinse') ? 'ON' : 'OFF')
+        this.publishProperty('set_turbowash', this.setting('turbowash') ? 'ON' : 'OFF')
         this.publishProperty('set_delay', this.delayHours)
     }
 
@@ -683,10 +709,16 @@ export default class Device extends AABBDevice {
             [FIELD_SPIN, this.setting('spin')],
             [0x22, 0],
             [FIELD_EXTRA_RINSE, this.setting('extra_rinse')],
-            ...OPTION_FIELDS.map((id) => [id, id === FIELD_STEAM ? this.setting('steam') : 0]),
+            ...OPTION_FIELDS.map((id) => [id, this.optionValue(id)]),
             [FIELD_DELAY, ...twoBytes(this.delayHours * 60)],
             [FIELD_OPERATION, OPERATION_START],
         ])
+    }
+
+    private optionValue(id: number) {
+        if (id === FIELD_STEAM) return this.setting('steam')
+        if (id === FIELD_TURBOWASH) return this.setting('turbowash')
+        return 0
     }
 
     setProperty(prop: string, mqttValue: string) {
@@ -724,6 +756,8 @@ export default class Device extends AABBDevice {
                 this.pending.set('course', COURSE_DOWNLOADED)
                 this.pending.set('program', program)
                 for (const [key, value] of Object.entries(PROGRAM_DEFAULTS[program])) this.pending.set(key, value)
+                // the app sent TurboWash off with every programme
+                this.pending.set('turbowash', 0)
             } else if (course !== undefined && COURSE_DEFAULTS[course]) {
                 // as the panel does: the course's own defaults replace any settings staged before
                 this.pending.set('course', course)
@@ -755,8 +789,8 @@ export default class Device extends AABBDevice {
             return
         }
 
-        if (prop === 'set_extra_rinse') {
-            if (mqttValue === 'ON' || mqttValue === 'OFF') this.pending.set('extra_rinse', mqttValue === 'ON' ? 1 : 0)
+        if (prop === 'set_extra_rinse' || prop === 'set_turbowash') {
+            if (mqttValue === 'ON' || mqttValue === 'OFF') this.pending.set(prop.slice(4), mqttValue === 'ON' ? 1 : 0)
             this.publishSettings()
         }
     }
