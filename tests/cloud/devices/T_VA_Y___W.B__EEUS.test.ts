@@ -236,10 +236,10 @@ describe(MODEL_ID, () => {
         thinq.emit('data', DETECTING)
         assert.equal(props().status, 'Detecting Load Level')
         assert.equal(props().remote_start, 'ON')
-        assert.equal(props().door_lock, 'OFF')
+        assert.equal(props().door_lock, 'ON', "unlocked: HA's lock class reads ON as unlocked")
 
         thinq.emit('data', DOOR_LOCKED)
-        assert.equal(props().door_lock, 'ON')
+        assert.equal(props().door_lock, 'OFF', 'locked')
 
         thinq.emit('data', RUNNING)
         assert.equal(props().status, 'Washing')
@@ -273,10 +273,10 @@ describe(MODEL_ID, () => {
         assert.equal(props().status, 'Off')
         assert.equal(props().spin, 'Not selected')
         assert.equal(props().remote_start, 'OFF')
-        assert.equal(props().door_lock, 'ON', 'the door unlocks in the next record, not this one')
+        assert.equal(props().door_lock, 'OFF', 'still locked: the door unlocks in the next record, not this one')
 
         thinq.emit('data', POWER_OFF_UNLOCKED)
-        assert.equal(props().door_lock, 'OFF')
+        assert.equal(props().door_lock, 'ON', 'unlocked')
     })
 
     test('a downloaded program is reported by name, not as an unknown course', () => {
@@ -338,6 +338,17 @@ describe(MODEL_ID, () => {
             const { thinq, props } = makeDevice()
             thinq.emit('data', LAUNDRY_NOT_REMOVED)
             assert.deepEqual(JSON.parse(props().notification as string), { event_type: 'laundry_not_removed' })
+        })
+
+        test('opening and closing the door is reported, with the washer off', () => {
+            // Captured 2026-11-30, 25 minutes after a cycle ended: log records 10 0b 01 02 10 <00 | 01>
+            const DOOR_OPENED = buf('AAFF330A001800D7FB000101030006100B010210000DB9BB')
+            const DOOR_CLOSED = buf('AAFF330A001800D80A000101030006100B01021001173ABB')
+            const { thinq, props } = makeDevice()
+            thinq.emit('data', DOOR_OPENED)
+            assert.equal(props().door, 'ON')
+            thinq.emit('data', DOOR_CLOSED)
+            assert.equal(props().door, 'OFF')
         })
 
         test('Remote Start changes are not events', () => {
