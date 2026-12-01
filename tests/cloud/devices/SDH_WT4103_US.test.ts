@@ -81,6 +81,13 @@ const APP_POWER_OFF = 'AA0DF0E5000201FF010200C4BB'
 const APP_PAUSE = 'AA0DF0E5000201FF010302C1BB'
 // Start of Normal with dry level Very and Dry Mode Normal chosen in the app
 const APP_START_NORMAL_VERY = 'AA1FF0E5000201FF090A071F031E0534003F000F007000007F0000030121BB'
+// Start of Normal (its defaults: Normal dry level, Energy Saver) from the app with a 3-hour Delay
+// Start (2026-11-30): field 7f carries the delay as 00 B4, 180 minutes
+const APP_START_NORMAL_DELAYED = 'AA1FF0E5000201FF090A071F021E0334003F000F007000007F00B4030170BB'
+// The dryer's answer to it: state Delay Set, with the 180 minutes at bytes 7..8 and Normal's 100
+const NORMAL_DELAY_SET = buf(
+    'AAFF340A006600998E000100EC00540000000002000000000000000001000000000004000000802000418007000069050000000000000000000003020002070000B4006400640A0100000000040700008000004D800700006905000000000000000000B3DFBB',
+)
 // Start of Dry Time with 50 minutes punched in, from the app
 const APP_START_DRY_TIME_50 = 'AA1FF0E5000201FF090A151F021E0034003F000F007000327F00000301FBBB'
 // "Send to Dryer" for each programme with its defaults; these load it without starting it
@@ -291,6 +298,36 @@ describe(MODEL_ID, () => {
             dev.setProperty('set_energy_mode', 'Normal')
             dev.setProperty('run_programme', '')
             assert.deepEqual(thinq.outbox.map(hex), [APP_START_NORMAL_VERY])
+        })
+
+        test('a delay start reproduces the app starting Normal 3 hours later', () => {
+            const { thinq, dev, props } = makeDevice()
+            thinq.emit('data', POWER_ON)
+            thinq.resetRecorder()
+            dev.setProperty('set_course', 'Normal')
+            dev.setProperty('set_delay', '3')
+            assert.equal(props().set_delay, 3)
+            dev.setProperty('run_programme', '')
+            assert.deepEqual(thinq.outbox.map(hex), [APP_START_NORMAL_DELAYED])
+            assert.equal(props().set_delay, 0, 'the delay is for that start only')
+        })
+
+        test('a delay outside 0 to 19 hours is ignored', () => {
+            const { thinq, dev, props } = makeDevice()
+            thinq.emit('data', NORMAL_SELECTED)
+            dev.setProperty('set_delay', '4')
+            dev.setProperty('set_delay', '20')
+            dev.setProperty('set_delay', 'x')
+            assert.equal(props().set_delay, 4)
+        })
+
+        test('the delay set is reported, counting down', () => {
+            const { thinq, props } = makeDevice()
+            thinq.emit('data', NORMAL_DELAY_SET)
+            assert.equal(props().status, 'Delay Set')
+            assert.equal(props().reserve_time, 180)
+            assert.equal(props().remaining_time, 100)
+            assert.equal(props().course, 'Normal')
         })
 
         test('Dry Time with a set time reproduces the app starting it at 50 minutes', () => {
