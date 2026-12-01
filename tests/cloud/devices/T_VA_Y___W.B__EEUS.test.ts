@@ -467,12 +467,27 @@ describe(MODEL_ID, () => {
             assert.equal(props().set_delay, 2)
             dev.setProperty('run_programme', '')
 
-            // the app's frame, less TurboWash (field 35), which rethink doesn't set
-            const expected = AABBDevice.frame(
-                buf(APP_START_QUICK_WASH_DELAYED.slice(4, -4).replace('35013E', '35003E')),
-            )
-            assert.deepEqual(thinq.outbox.map(hex), [hex(expected)])
+            // Quick Wash's TurboWash comes with the course, as in the app
+            assert.deepEqual(thinq.outbox.map(hex), [APP_START_QUICK_WASH_DELAYED])
             assert.equal(props().set_delay, 0, 'the delay is for that start only')
+        })
+
+        test('TurboWash comes on with Quick Wash, can be changed, and goes off with another course', () => {
+            const { thinq, dev, props } = makeDevice()
+            thinq.emit('data', POWER_ON)
+            dev.setProperty('set_course', 'Quick Wash')
+            assert.equal(props().set_turbowash, 'ON')
+            dev.setProperty('set_course', 'Normal')
+            assert.equal(props().set_turbowash, 'OFF')
+
+            dev.setProperty('set_turbowash', 'ON')
+            thinq.resetRecorder()
+            dev.setProperty('run_programme', '')
+            // the app's Normal start, with Extra Rinse (field 17) off and TurboWash (field 35) on
+            const body = APP_START_NORMAL_EXTRA_RINSE.slice(4, -4)
+                .replace('22001701', '22001700')
+                .replace('35003E', '35013E')
+            assert.deepEqual(thinq.outbox.map(hex), [hex(AABBDevice.frame(buf(body)))])
         })
 
         test('a delay outside 0 to 19 hours is ignored', () => {
