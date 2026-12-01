@@ -187,6 +187,11 @@ const FIELD_SOIL = 0x1e
 const FIELD_TEMP = 0x1f
 const FIELD_SPIN = 0x21
 const FIELD_EXTRA_RINSE = 0x17
+// Delay Start, two bytes big-endian, in minutes: the app sent 00 78 for a 2-hour delay (2026-11-30),
+// after which the washer reported state Delay Set and 120 at bytes 11..12. The app offers whole hours,
+// 1 to 19 (modelJson's reserveTimeHour range); 0 starts at once.
+const FIELD_DELAY = 0x7f
+const DELAY_MAX_HOURS = 19
 // Only sent for a downloaded programme: 16 = the programme (byte 42's code), 0c = its base course
 // (byte 20's), 0b = 0x81 (meaning unknown), with course 0a = 0xff.
 const FIELD_DOWNLOADED_PROGRAM = 0x16
@@ -207,6 +212,10 @@ const OPTION_FIELDS = [0x34, 0x42, 0x35, FIELD_STEAM, 0x3b, 0x3d, 0x43, 0x26, 0x
 const STATUS_REQUEST = 'F0ED1121010000001800'
 const STATUS_REQUEST_DELAY_MS = 10_000
 
+function twoBytes(value: number) {
+    return [value >> 8, value & 0xff]
+}
+
 export default class Device extends AABBDevice {
     // Starting a programme is one compound command, so the settings chosen in HA are held here until
     // Run programme is pressed, each defaulting to what the washer last reported. This in-memory
@@ -215,6 +224,9 @@ export default class Device extends AABBDevice {
     // program and base are the downloaded programme the washer holds (bytes 42 and 20), while course
     // reads 0xff
     private reported = { course: 0, program: 0, base: 0, soil: 0, temp: 0, spin: 0, extra_rinse: 0, steam: 0 }
+    // Delay Start in hours, staged like the settings above but not reported back by the washer
+    // (bytes 11..12 count the delay down instead), so it simply holds until Run programme sends it.
+    private delayHours = 0
     private haveStatus = false
     statusRequestDelayMs = STATUS_REQUEST_DELAY_MS // overridable for tests
     private statusRequestTimer: ReturnType<typeof setTimeout> | undefined
@@ -372,7 +384,7 @@ export default class Device extends AABBDevice {
                         state_topic: '$this/reserve_time',
                         device_class: 'duration',
                         unit_of_measurement: 'min',
-                        name: 'Reserve time',
+                        name: 'Delay remaining',
                         icon: 'mdi:timer-sand',
                     },
                     cycles: {
@@ -440,6 +452,19 @@ export default class Device extends AABBDevice {
                         command_topic: '$this/set_extra_rinse/set',
                         name: 'Set extra rinse',
                         icon: 'mdi:water-plus',
+                    },
+                    set_delay: {
+                        platform: 'number',
+                        unique_id: '$deviceid-set_delay',
+                        state_topic: '$this/set_delay',
+                        command_topic: '$this/set_delay/set',
+                        name: 'Set delay start',
+                        icon: 'mdi:clock-start',
+                        device_class: 'duration',
+                        unit_of_measurement: 'h',
+                        min: 0,
+                        max: DELAY_MAX_HOURS,
+                        step: 1,
                     },
                 },
             }),
@@ -525,7 +550,7 @@ export default class Device extends AABBDevice {
         this.publishProperty('energy', s.readUInt16BE(17))
         this.publishProperty('remaining_time', remaining)
         this.publishProperty('initial_time', initial)
-        // Never seen non-zero from the washer; the cloud decoded 0x0809 here as reserveTimeMinute 2057.
+        // The Delay Start still to run, in minutes: 120 right after a 2-hour delay was set (2026-11-30)
         this.publishProperty('reserve_time', reserve)
         this.publishProperty('cycles', cycles)
         // Other bits of s[37]: 0x80 Add Garment, 0x40 drum light, 0x01 always set.
@@ -560,6 +585,7 @@ export default class Device extends AABBDevice {
         this.publishProperty('set_spin', SPINS.map(this.setting('spin')))
         this.publishProperty('set_soil', SOIL_LEVELS.map(this.setting('soil')))
         this.publishProperty('set_extra_rinse', this.setting('extra_rinse') ? 'ON' : 'OFF')
+        this.publishProperty('set_delay', this.delayHours)
     }
 
     private command(fields: number[][]) {
@@ -570,7 +596,8 @@ export default class Device extends AABBDevice {
      * The field list the LG app sends for Start, in the app's order. Reproduces, byte for byte, the
      * app starting Normal with Extra Rinse on (captured 2026-11-29) and starting a downloaded Sweat
      * Stain (2026-11-30), which puts the programme, course 0xff, the 0x81 flag and the base course
-     * first. The washer only accepts it with Remote Start enabled on the panel.
+     * first, and the app setting a 2-hour Delay Start (2026-11-30). The washer only accepts it with
+     * Remote Start enabled on the panel.
      */
     private programmeCommand() {
         const course = this.setting('course')
@@ -591,7 +618,7 @@ export default class Device extends AABBDevice {
             [0x22, 0],
             [FIELD_EXTRA_RINSE, this.setting('extra_rinse')],
             ...OPTION_FIELDS.map((id) => [id, id === FIELD_STEAM ? this.setting('steam') : 0]),
-            [0x7f, 0, 0], // two-byte value, 0 in every capture; probably the delay in minutes
+            [FIELD_DELAY, ...twoBytes(this.delayHours * 60)],
             [FIELD_OPERATION, OPERATION_START],
         ])
     }
@@ -615,8 +642,11 @@ export default class Device extends AABBDevice {
                 return
             }
             this.send(this.programmeCommand())
-            // The washer is now the authority on what runs; let the entities follow it again.
+            // The washer is now the authority on what runs; let the entities follow it again. A delay
+            // is for this start only, as in the app.
             this.pending.clear()
+            this.delayHours = 0
+            this.publishSettings()
             return
         }
 
@@ -648,6 +678,13 @@ export default class Device extends AABBDevice {
         if (prop in table) {
             const code = table[prop].unmap(mqttValue)
             if (code !== undefined) this.pending.set(prop.slice(4), code)
+            this.publishSettings()
+            return
+        }
+
+        if (prop === 'set_delay') {
+            const hours = Math.round(Number(mqttValue))
+            if (hours >= 0 && hours <= DELAY_MAX_HOURS) this.delayHours = hours
             this.publishSettings()
             return
         }

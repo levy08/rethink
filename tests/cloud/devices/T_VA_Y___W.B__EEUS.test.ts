@@ -116,6 +116,14 @@ const APP_PAUSE = 'AA0DF0E5000201FF010302C1BB'
 // Start of Normal with Extra Rinse, from a washer that had no course selected
 const APP_START_NORMAL_EXTRA_RINSE =
     'AA30F0E5000201FF120A2E1E031F022106220017013400420035003E003B003D00430026000F0052007F0000030119BB'
+// Start of Quick Wash from the app with a 2-hour Delay Start and TurboWash (field 35) on (2026-11-30):
+// field 7f carries the delay as 00 78, 120 minutes
+const APP_START_QUICK_WASH_DELAYED =
+    'AA30F0E5000201FF120A4B1E031F012101220017003400420035013E003B003D00430026000F0052007F007803018EBB'
+// The washer's answer to it: state Delay Set, with the 120 minutes at bytes 11..12 and Quick Wash's 14
+const QUICK_WASH_DELAY_SET = buf(
+    'AAFF330A007600D5A5000100EC006400030101014B00000000000078000E000E0000004B030181000001011704000000002000009101883000000000050004000000030101014B00000000000078000E000E0000004B0703810100010117040000000020000091018830000000000500040000FA28BB',
+)
 // Start of Allergy Care chosen in the app (2026-11-30): its defaults include Steam (field 3e = 1)
 const APP_START_ALLERGY_CARE =
     'AA36F0E5000201FF1516DE0AFF0B810C041E031F05210B220017003400420035003E013B003D00430026000F0052007F00000301EBBB'
@@ -409,6 +417,42 @@ describe(MODEL_ID, () => {
             dev.setProperty('run_programme', '')
             thinq.emit('data', NORMAL_SELECTED)
             assert.equal(props().set_spin, 'Medium High', 'back to following the washer')
+        })
+
+        test('a delay start is sent in minutes, as the app sent a 2-hour delay', () => {
+            const { thinq, dev, props } = makeDevice()
+            thinq.emit('data', POWER_ON)
+            thinq.resetRecorder()
+
+            dev.setProperty('set_course', 'Quick Wash')
+            dev.setProperty('set_delay', '2')
+            assert.equal(props().set_delay, 2)
+            dev.setProperty('run_programme', '')
+
+            // the app's frame, less TurboWash (field 35), which rethink doesn't set
+            const expected = AABBDevice.frame(
+                buf(APP_START_QUICK_WASH_DELAYED.slice(4, -4).replace('35013E', '35003E')),
+            )
+            assert.deepEqual(thinq.outbox.map(hex), [hex(expected)])
+            assert.equal(props().set_delay, 0, 'the delay is for that start only')
+        })
+
+        test('a delay outside 0 to 19 hours is ignored', () => {
+            const { thinq, dev, props } = makeDevice()
+            thinq.emit('data', NORMAL_SELECTED)
+            dev.setProperty('set_delay', '3')
+            dev.setProperty('set_delay', '20')
+            dev.setProperty('set_delay', 'x')
+            assert.equal(props().set_delay, 3)
+        })
+
+        test('the delay set is reported, counting down', () => {
+            const { thinq, props } = makeDevice()
+            thinq.emit('data', QUICK_WASH_DELAY_SET)
+            assert.equal(props().status, 'Delay Set')
+            assert.equal(props().reserve_time, 120)
+            assert.equal(props().course, 'Quick Wash')
+            assert.equal(props().turbowash, 'ON')
         })
 
         test('running a loaded downloaded program reproduces the app starting Sweat Stain', () => {
