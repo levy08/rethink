@@ -17,6 +17,19 @@ import { Enum } from '@/util/enum'
 const CLASS_BYTE = 0x33
 const RECORD_LEN = 50
 
+// The washer itself raises the LG app's push notifications, as 33 72 <code16> 00 frames, which the
+// cloud only relays. Seen 2026-11-29 and 2026-11-30: 0000 as a cycle ended, then 0190 20 minutes later
+// with the door still shut, when the app sent its "laundry not removed" alert (the reminder came even
+// though the washer had powered itself off after the cycle). 00c9 and 00c8 come with Remote Start
+// being turned on and off, which the status record already reports, so they aren't events here.
+const FRAME_TYPE_EVENT = 0x72
+const NOTIFICATIONS = Enum.of({
+    cycle_complete: 0x0000,
+    laundry_not_removed: 0x0190,
+})
+const EVENT_REMOTE_START_OFF = 0x00c8
+const EVENT_REMOTE_START_ON = 0x00c9
+
 // modelJson's state indices, labelled as the LG app shows them (this model's en-US language pack).
 // The pack's sentences for END ("The cycle has been finished."), ERROR ("Product requires attention")
 // and POWEROFF ("Power Off") are shortened to End, Error and Off. 20 (WASH_REFRESHING in modelJson) is
@@ -238,6 +251,14 @@ export default class Device extends AABBDevice {
             allowExtendedType({
                 ...HADevice.config(meta, { name: 'LG Washer' }),
                 components: {
+                    notification: {
+                        platform: 'event',
+                        unique_id: '$deviceid-notification',
+                        state_topic: '$this/notification',
+                        name: 'Notification',
+                        icon: 'mdi:bell-ring-outline',
+                        event_types: NOTIFICATIONS.options,
+                    },
                     power: {
                         platform: 'switch',
                         unique_id: '$deviceid-power',
@@ -496,7 +517,23 @@ export default class Device extends AABBDevice {
     }
 
     processAABB(buf: Buffer) {
+        if (buf[0] === CLASS_BYTE && buf[1] === FRAME_TYPE_EVENT && buf.length >= 4) {
+            this.processEvent(buf.readUInt16BE(2))
+            return
+        }
         this.processEnvelopedStatus(buf, CLASS_BYTE, RECORD_LEN, this.processStatus)
+    }
+
+    private processEvent(code: number) {
+        const eventType = NOTIFICATIONS.map(code)
+        if (eventType === undefined) {
+            if (code !== EVENT_REMOTE_START_ON && code !== EVENT_REMOTE_START_OFF)
+                this.log('undecoded event', code.toString(16))
+            return
+        }
+        // Not retained, and not through the deduplicating publishProperty: each one is a new event, and
+        // HA would replay a retained one as if it had just happened.
+        this.HA.publishProperty(this.id, 'notification', JSON.stringify({ event_type: eventType }), { retain: false })
     }
 
     private processStatus(s: Buffer) {

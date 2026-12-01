@@ -320,6 +320,33 @@ describe(MODEL_ID, () => {
         assert.equal(props().energy, 22)
     })
 
+    describe('notifications', () => {
+        // Captured 2026-11-30: as a Quick Wash ended, and 19 min 58 s later, with the door still shut,
+        // when the LG app alerted "laundry not removed"
+        const CYCLE_COMPLETE = buf('AA0933720000000DBB')
+        const LAUNDRY_NOT_REMOVED = buf('AA093372019000BCBB')
+        // with Remote Start turned off
+        const REMOTE_START_OFF = buf('AA09337200C80075BB')
+
+        test('the end of a cycle is an event', () => {
+            const { thinq, props } = makeDevice()
+            thinq.emit('data', CYCLE_COMPLETE)
+            assert.deepEqual(JSON.parse(props().notification as string), { event_type: 'cycle_complete' })
+        })
+
+        test('laundry left in the washer is an event', () => {
+            const { thinq, props } = makeDevice()
+            thinq.emit('data', LAUNDRY_NOT_REMOVED)
+            assert.deepEqual(JSON.parse(props().notification as string), { event_type: 'laundry_not_removed' })
+        })
+
+        test('Remote Start changes are not events', () => {
+            const { thinq, props } = makeDevice()
+            thinq.emit('data', REMOTE_START_OFF)
+            assert.equal(props().notification, undefined)
+        })
+    })
+
     test('the error byte is decoded', () => {
         const { thinq, props } = makeDevice()
         thinq.emit('data', ERROR_OE_PROBE)
